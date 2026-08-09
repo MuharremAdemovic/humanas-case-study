@@ -5,6 +5,8 @@ VisualStudioVersion = 17.0.31903.59
 MinimumVisualStudioVersion = 10.0.40219.1
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "ProfileLink", "ProfileLink.csproj", "{C84EB1C4-8369-442C-9982-6655C17A4521}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "ProfileLink.Tests", "..\tests\ProfileLink.Tests\ProfileLink.Tests.csproj", "{97BD1449-022B-47C1-A99D-8B5C586967C1}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -27,6 +29,18 @@ Global
 		{C84EB1C4-8369-442C-9982-6655C17A4521}.Release|x64.Build.0 = Release|Any CPU
 		{C84EB1C4-8369-442C-9982-6655C17A4521}.Release|x86.ActiveCfg = Release|Any CPU
 		{C84EB1C4-8369-442C-9982-6655C17A4521}.Release|x86.Build.0 = Release|Any CPU
+		{97BD1449-022B-47C1-A99D-8B5C586967C1}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{97BD1449-022B-47C1-A99D-8B5C586967C1}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{97BD1449-022B-47C1-A99D-8B5C586967C1}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{97BD1449-022B-47C1-A99D-8B5C586967C1}.Debug|x64.Build.0 = Debug|Any CPU
+		{97BD1449-022B-47C1-A99D-8B5C586967C1}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{97BD1449-022B-47C1-A99D-8B5C586967C1}.Debug|x86.Build.0 = Debug|Any CPU
+		{97BD1449-022B-47C1-A99D-8B5C586967C1}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{97BD1449-022B-47C1-A99D-8B5C586967C1}.Release|Any CPU.Build.0 = Release|Any CPU
+		{97BD1449-022B-47C1-A99D-8B5C586967C1}.Release|x64.ActiveCfg = Release|Any CPU
+		{97BD1449-022B-47C1-A99D-8B5C586967C1}.Release|x64.Build.0 = Release|Any CPU
+		{97BD1449-022B-47C1-A99D-8B5C586967C1}.Release|x86.ActiveCfg = Release|Any CPU
+		{97BD1449-022B-47C1-A99D-8B5C586967C1}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE

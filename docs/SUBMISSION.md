@@ -1,6 +1,6 @@
 # Submission write-up
 
-**Repo:** _(private repo URL'ini buraya ekle)_
+**Repo:** https://github.com/MuharremAdemovic/humanas-case-study
 **Stack:** C# / .NET 10, ASP.NET Core Minimal API
 
 ## 1. The gaps you filled in
@@ -13,10 +13,23 @@ Gerekçe: bu profilin tek amacı **paylaşılmak**. Headline'ı veya skill'i olm
 
 Detaylar:
 
-- Validation **tüm hataları birden** döner, ilk hatada durmaz — kullanıcı üç kez deneme yapmasın.
-- `name` ve `headline` trim'lenir; `skills` içindeki boş/whitespace elemanlar atılır.
+- Validation **tüm hataları birden** döner, ilk hatada durmaz — kullanıcı üç kez deneme yapmasın. Hatalar alan bazında (`{"name": ["..."], "skills": ["..."]}`) döner, istemci hangi alanın reddedildiğini metinden ayrıştırmak zorunda kalmasın.
+- `name` ve `headline` trim'lenir; `skills` içindeki boş/whitespace elemanlar atılır ve **tekrarlar elenir** (`["C#", "c#"]` → `["C#"]`). Aynı skill'i iki kez yazmak veri değil yazım hatası; profilde iki rozet olarak göstermenin anlamı yok.
+- **Uzunluk sınırları var**: name ≤ 80, headline ≤ 160, en fazla 25 skill, her biri ≤ 40 karakter. Sınır yokken tek bir istek 100.000 karakterlik bir isimle hem diski hem de paylaşılan sayfayı şişirebiliyordu — kimliği olmayan, herkese açık bir `POST` için bu asıl maliyet kalemi.
 - `skills: [""]` özellikle reddedilir. Store bu elemanları filtrelediği için, sadece "liste boş değil" kontrolü profili sıfır skill'le kaydettirirdi — yani validation'ın verdiği garanti sessizce bozulurdu.
 - Validation `CreateProfileRequest` üzerinde yaşıyor, ama **store da kendisi çağırıyor**. Store, çağıranın doğrulama yaptığına güvenmiyor: içerideki `request.Name!` gibi null-forgiving ifadeler ancak bu guard varsa gerçekten güvenli. Yarın biri endpoint dışından store'u çağırdığında sessiz bir `NullReferenceException` yerine net bir hata alsın istedim.
+
+### Hata sözleşmesi: her şey `problem+json`
+
+Validation 400'ü, bozuk gövde 400'ü, 404, 405, 415 ve beklenmedik 500 — hepsi aynı gövde şeklini döner (RFC 9457).
+
+Buna ayrıca dikkat etmemin sebebi: ASP.NET'in varsayılan davranışı **ortama göre değişiyordu**. Gövdesi bozuk bir istek (`{bad}`, boş gövde, `"name": 123`) Development'ta stack trace içeren bir HTML sayfası, Production'da ise **gövdesiz** bir 400 üretiyordu. Yani aynı endpoint, aynı hatada üç farklı biçim döndürüyordu ve istemcinin yazacağı hata işleme kodu sunucunun ortamına bağlı hale geliyordu. `ThrowOnBadRequest`'i her ortamda açıp tek bir `IExceptionHandler` ile normalize ettim; hata detayı loglara gidiyor, yanıt gövdesine değil.
+
+### Paylaşılan sayfa arama motorlarına kapalı
+
+`/p/{id}` hem `<meta name="robots" content="noindex, nofollow">` hem de `X-Robots-Tag` header'ı döner.
+
+Bu, ID kararının doğrudan devamı: erişim kontrolüm "linki tahmin edemezsin" varsayımına dayanıyor. Bir arama motoru linkleri indekslerse profiller aranabilir hale gelir ve tahmin edilemezliğin hiçbir önemi kalmaz — güvenliği ID'nin entropisi değil, linki kimin gördüğü belirlerdi.
 
 ### Aynı profil için tekrar link: her seferinde yeni ID
 
@@ -47,9 +60,25 @@ Açıkça söylemek gerekirse bu bir **capability link** modeli: link'i ele geç
 
 Neden ilk bu: şu anda paylaşılan bir link **kalıcı ve geri alınamaz**. Yanlış yazılmış bir başlık, artık paylaşmak istemediğin bir profil, yanlış kişiye giden bir link — hiçbirinin çözümü yok. Ve asıl mesele şu: bu özellik yarın eklenirse bile, **bugüne kadar oluşturulmuş her profil kalıcı olarak revoke edilemez kalır**, çünkü onların token'ı hiç üretilmedi. Geriye dönük olarak kapatılamayan tek boşluk bu.
 
-Listedeki diğer işler (testler, gerçek veritabanı, arama, sayfalama) sonradan sancısız eklenebiliyor — hiçbiri mevcut veriyi kalıcı olarak sakat bırakmıyor. Bu yüzden sıralamada öne aldım.
+Listedeki diğer işler (gerçek veritabanı, arama, sayfalama) sonradan sancısız eklenebiliyor — hiçbiri mevcut veriyi kalıcı olarak sakat bırakmıyor. Bu yüzden sıralamada öne aldım.
 
-Hemen ardından gelecekler: store için birkaç test (özellikle eşzamanlı `Create` ve bozuk dosyadan kurtarma yolları), sonra alan uzunluğu limitleri ve `POST` için rate limiting — şu an tek bir istemci diski doldurabilir.
+Hemen ardından gelecek: `POST /profiles` için rate limiting. Alan uzunluklarını sınırladım ama istek **sayısı** hâlâ sınırsız; kimlik doğrulaması olmayan bir yazma endpoint'inde tek bir istemci hâlâ diski doldurabilir. Bunu ikinci sıraya koymamın sebebi, revoke'un aksine geriye dönük olarak eklenebilmesi — bugün eklenmemesi dünkü verinin değerini düşürmüyor.
+
+Daha sonrası: profil sayısı büyüdüğünde JSON dosyası (tamamı bellekte + her yazmada tam dosyayı yeniden yazma) sınırına dayanır. `IProfileStore` arkasında SQLite'a geçmek tek sınıflık bir iş — bu yüzden bugün yapmadım.
+
+### Testler
+
+"Full test suite" kapsam dışı, o yüzden kapsam peşinde koşmadım: tek dosyada 11 test var (`tests/ProfileLink.Tests`, `dotnet test src/ProfileLink.sln` ile çalışır). Integration test, mock, CI, coverage eşiği yok — hepsi saf unit test ve toplam 80 ms sürüyor.
+
+Seçim kriterim şuydu: **elle test ederken tetiklenmeyen, ama bozulduğunda sessizce zarar veren** yollar. Her satırı test etmenin buradaki getirisi düşük; asıl risk gözle görülmeyen yerlerde.
+
+- **Eşzamanlılık** — 50 paralel `Create`'te ID çakışmaması ve hiçbirinin kaybolmaması. Swagger'dan tek tek denerken bu hata asla ortaya çıkmaz.
+- **Bozuk dosyadan kurtarma** — geçersiz JSON yedeğe alınıp uygulama açılıyor mu; şekli bozuk (`"skills": null`) kayıtlar atlanıyor mu.
+- **Kalıcılık** — yeni bir instance eski profili okuyabiliyor mu. Tüm "paylaşılabilir link" iddiası buna dayanıyor.
+- **İki gerçek regresyon** — `skills: [""]` kabulü ve `<title>`'ın çift encode edilmesi. İkisi de bir kez gözden kaçtı; test yazmanın en net gerekçesi bu.
+- **XSS encode'u** ve alan uzunluğu sınırları.
+
+Yazmadıklarım da bilinçli: her alan için ayrı sınır-değeri testi, ID alfabesinin doğruluğu (bir sabiti test etmek), endpoint'lerin HTTP seviyesinde testi. Bunlar kapsam sayısını artırırdı ama gerçek bir risk kapatmıyordu.
 
 ## 3. AI tools
 
@@ -57,7 +86,9 @@ Evet — Claude Code kullandım.
 
 **Kendim yaptığım kısım:** veri modeli, store'un tasarımı ve yukarıdaki üç kararın hepsi (dosyaya persist etme, her seferinde yeni ID, ID alfabesi ve uzunluğu). Bunların gerekçelerini kod içine yorum olarak da yazdım.
 
-**AI'a yaptırdığım kısım:** kodun hata taraması, endpoint katmanı, HTML görünüm ve Swagger entegrasyonu. Tarama işe yaradı — projenin o an **derlenmediğini** (eksik `using`), `.sln` dosyasının configuration blokları boş olduğu için `dotnet build`'in hiçbir şey derlemeden "başarılı" dediğini, ve `skills: [""]` validation açığını bu turda yakaladık.
+**AI'a yaptırdığım kısım:** kodun hata taraması, endpoint katmanı, HTML görünüm, testler ve Swagger entegrasyonu. Tarama işe yaradı — projenin o an **derlenmediğini** (eksik `using`), `.sln` dosyasının configuration blokları boş olduğu için `dotnet build`'in hiçbir şey derlemeden "başarılı" dediğini, ve `skills: [""]` validation açığını bu turda yakaladık.
+
+İkinci bir gözden geçirme turunda ise şunlar çıktı ve düzeltildi: bozuk gövdenin ortama göre üç farklı hata biçimi döndürmesi, alan uzunluğu sınırının hiç olmaması (100.000 karakterlik bir isim 201 alıyordu), elle düzenlenmiş/eski bir `profiles.json` içindeki `"skills": null` gibi bir kaydın okuma anında `NullReferenceException` üretmesi, ve tarihin sunucunun locale'ine göre basılması (aynı link Türkçe sunucuda "Ağu", İngilizce sunucuda "Aug" gösteriyordu).
 
 **Değiştirdiğim / reddettiğim şeyler:**
 
@@ -93,6 +124,12 @@ dotnet run
 
 Tarayıcı http://localhost:5211/swagger adresine açılır. Durdurmak için `Ctrl+C`.
 
+Testler için (repo kökünden):
+
+```bash
+dotnet test src/ProfileLink.sln
+```
+
 | Endpoint | Açıklama |
 |---|---|
 | `POST /profiles` | Profil oluşturur, paylaşılabilir link döner (201) |
@@ -105,4 +142,6 @@ curl -X POST http://localhost:5211/profiles \
   -d '{"name":"Ada Lovelace","headline":"Mathematician","skills":["Analysis","Algorithms"]}'
 ```
 
-Veri `src/profiles.json` dosyasında tutulur; uygulama yeniden başlatıldığında profiller korunur. Olmayan bir ID istenirse `/profiles/{id}` standart `application/problem+json` gövdesiyle 404, `/p/{id}` ise açıklayıcı bir 404 sayfası döner.
+Veri `src/profiles.json` dosyasında tutulur; uygulama yeniden başlatıldığında profiller korunur. Olmayan bir ID istenirse `/profiles/{id}` standart `application/problem+json` gövdesiyle 404, `/p/{id}` ise açıklayıcı bir 404 sayfası döner — tarayıcıya JSON göstermenin anlamı yok.
+
+Dosya `.gitignore`'da: çalışma anında oluşan lokal veri, kaynak kod değil. Repo'yu klonlayan biri boş bir dosyayla başlar.

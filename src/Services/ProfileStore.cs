@@ -35,10 +35,11 @@ public sealed class JsonFileProfileStore : IProfileStore
         if (!File.Exists(path))
             return new();
 
+        Dictionary<string, Profile?>? raw;
         try
         {
-            return JsonSerializer.Deserialize<Dictionary<string, Profile>>(
-                File.ReadAllText(path), JsonOptions) ?? new();
+            raw = JsonSerializer.Deserialize<Dictionary<string, Profile?>>(
+                File.ReadAllText(path), JsonOptions);
         }
         catch (JsonException)
         {
@@ -48,6 +49,27 @@ public sealed class JsonFileProfileStore : IProfileStore
             File.Move(path, $"{path}.corrupt-{DateTimeOffset.UtcNow:yyyyMMddHHmmss}", overwrite: true);
             return new();
         }
+
+        if (raw is null)
+            return new();
+
+        // Dosya geçerli JSON olsa bile şekli bozuk olabilir (elle düzenlenmiş, eski
+        // sürümden kalmış, null girdi içeren). Bunlar deserialize sırasında patlamaz;
+        // ilk okuma isteğinde NullReferenceException olarak çıkarlardı. Sağlam
+        // kayıtları alıp gerisini eliyoruz — bir bozuk satır tüm dosyayı düşürmesin.
+        var profiles = new Dictionary<string, Profile>(raw.Count);
+        foreach (var (key, profile) in raw)
+        {
+            if (profile is null || profile.Name is null || profile.Headline is null || profile.Skills is null)
+                continue;
+
+            // Anahtar ile kayıttaki Id çelişirse kaydın kendi Id'si esas alınır:
+            // /p/{id} aramasının profilin gösterdiği ID ile aynı şeyi bulması gerekir.
+            var id = string.IsNullOrWhiteSpace(profile.Id) ? key : profile.Id;
+            profiles[id] = profile with { Id = id };
+        }
+
+        return profiles;
     }
 
     // Karar: her Create yeni ID üretir — "aynı profil için eski linki geri ver"
@@ -60,7 +82,9 @@ public sealed class JsonFileProfileStore : IProfileStore
         // null-forgiving'ler ancak bu guard varsa gerçekten güvenli.
         var errors = request.Validate();
         if (errors.Count > 0)
-            throw new ArgumentException($"Invalid profile request: {string.Join("; ", errors)}", nameof(request));
+            throw new ArgumentException(
+                $"Invalid profile request: {string.Join("; ", errors.SelectMany(e => e.Value))}",
+                nameof(request));
 
         await _lock.WaitAsync(ct);
         try
@@ -73,10 +97,7 @@ public sealed class JsonFileProfileStore : IProfileStore
                 id,
                 request.Name!.Trim(),          // Validate() geçti, null olamaz
                 request.Headline!.Trim(),
-                (request.Skills ?? new List<string>())
-                    .Where(s => !string.IsNullOrWhiteSpace(s))
-                    .Select(s => s.Trim())
-                    .ToList(),
+                NormalizeSkills(request.Skills),
                 DateTimeOffset.UtcNow);
 
             _profiles[id] = profile;
@@ -87,6 +108,26 @@ public sealed class JsonFileProfileStore : IProfileStore
         {
             _lock.Release();
         }
+    }
+
+    // Aynı skill'i iki kez yazmak (["C#", "c#"]) bir yazım hatası, veri değil —
+    // profilde iki kez göstermek yerine ilk yazımı koruyup tekrarı atıyoruz.
+    private static List<string> NormalizeSkills(List<string>? skills)
+    {
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var result = new List<string>();
+
+        foreach (var skill in skills ?? new List<string>())
+        {
+            if (string.IsNullOrWhiteSpace(skill))
+                continue;
+
+            var trimmed = skill.Trim();
+            if (seen.Add(trimmed))
+                result.Add(trimmed);
+        }
+
+        return result;
     }
 
     // Doğrudan _path'e yazarken crash olursa dosya yarım kalır ve bir daha okunamaz.
