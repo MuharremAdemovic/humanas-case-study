@@ -1,147 +1,65 @@
 # Submission write-up
 
-**Repo:** https://github.com/MuharremAdemovic/humanas-case-study
-**Stack:** C# / .NET 10, ASP.NET Core Minimal API
-
 ## 1. The gaps you filled in
 
-### Required vs. optional fields
+The brief left three things unspecified: required vs. optional fields, whether repeat links are reused or reissued, and the shape of the shareable ID. Walk us through the calls you made on each, and why.
 
-Üçü de (`name`, `headline`, `skills`) zorunlu; opsiyonel alan koymadım.
+*Your answer:*
 
-Gerekçe: bu profilin tek amacı **paylaşılmak**. Headline'ı veya skill'i olmayan bir profil, paylaşıldığında karşı tarafa hiçbir şey söylemeyen boş bir link demek. "Eksik veriyle de kaydedelim, sonra doldurur" yaklaşımı, bir güncelleme yolu olmadığı için (aşağıya bakınız) burada kalıcı olarak boş profiller üretirdi.
+I made the following decisions:
 
-Detaylar:
+* **Required fields:** `name`, `headline`, and `skills` are all required. I did not add optional fields because the profile's main purpose is to be shared. A profile without a headline or skills would provide little useful information when shared.
+* **Repeat links:** Every `POST /profiles` creates a new profile and generates a new shareable ID. I do not attempt to merge profiles based on matching names because, without authentication or an email address, there is no reliable way to know whether two requests belong to the same person.
+* **Shareable ID:** I use a 10-character ID generated from a custom 57-character alphabet using `RandomNumberGenerator`. This gives approximately 58 bits of entropy while keeping the URL short and avoiding visually confusing characters such as `0/O` and `1/l/I`.
 
-- Validation **tüm hataları birden** döner, ilk hatada durmaz — kullanıcı üç kez deneme yapmasın. Hatalar alan bazında (`{"name": ["..."], "skills": ["..."]}`) döner, istemci hangi alanın reddedildiğini metinden ayrıştırmak zorunda kalmasın.
-- `name` ve `headline` trim'lenir; `skills` içindeki boş/whitespace elemanlar atılır ve **tekrarlar elenir** (`["C#", "c#"]` → `["C#"]`). Aynı skill'i iki kez yazmak veri değil yazım hatası; profilde iki rozet olarak göstermenin anlamı yok.
-- **Uzunluk sınırları var**: name ≤ 80, headline ≤ 160, en fazla 25 skill, her biri ≤ 40 karakter. Sınır yokken tek bir istek 100.000 karakterlik bir isimle hem diski hem de paylaşılan sayfayı şişirebiliyordu — kimliği olmayan, herkese açık bir `POST` için bu asıl maliyet kalemi.
-- `skills: [""]` özellikle reddedilir. Store bu elemanları filtrelediği için, sadece "liste boş değil" kontrolü profili sıfır skill'le kaydettirirdi — yani validation'ın verdiği garanti sessizce bozulurdu.
-- Validation `CreateProfileRequest` üzerinde yaşıyor, ama **store da kendisi çağırıyor**. Store, çağıranın doğrulama yaptığına güvenmiyor: içerideki `request.Name!` gibi null-forgiving ifadeler ancak bu guard varsa gerçekten güvenli. Yarın biri endpoint dışından store'u çağırdığında sessiz bir `NullReferenceException` yerine net bir hata alsın istedim.
+I also added validation for field lengths and skill count, normalized whitespace, removed duplicate skills, and return validation errors in a consistent `application/problem+json` format.
 
-### Hata sözleşmesi: her şey `problem+json`
-
-Validation 400'ü, bozuk gövde 400'ü, 404, 405, 415 ve beklenmedik 500 — hepsi aynı gövde şeklini döner (RFC 9457).
-
-Buna ayrıca dikkat etmemin sebebi: ASP.NET'in varsayılan davranışı **ortama göre değişiyordu**. Gövdesi bozuk bir istek (`{bad}`, boş gövde, `"name": 123`) Development'ta stack trace içeren bir HTML sayfası, Production'da ise **gövdesiz** bir 400 üretiyordu. Yani aynı endpoint, aynı hatada üç farklı biçim döndürüyordu ve istemcinin yazacağı hata işleme kodu sunucunun ortamına bağlı hale geliyordu. `ThrowOnBadRequest`'i her ortamda açıp tek bir `IExceptionHandler` ile normalize ettim; hata detayı loglara gidiyor, yanıt gövdesine değil.
-
-### Paylaşılan sayfa arama motorlarına kapalı
-
-`/p/{id}` hem `<meta name="robots" content="noindex, nofollow">` hem de `X-Robots-Tag` header'ı döner.
-
-Bu, ID kararının doğrudan devamı: erişim kontrolüm "linki tahmin edemezsin" varsayımına dayanıyor. Bir arama motoru linkleri indekslerse profiller aranabilir hale gelir ve tahmin edilemezliğin hiçbir önemi kalmaz — güvenliği ID'nin entropisi değil, linki kimin gördüğü belirlerdi.
-
-### Aynı profil için tekrar link: her seferinde yeni ID
-
-Her `POST /profiles` yeni bir ID üretir. Eski linki geri vermiyorum.
-
-Gerekçe: login veya e-posta olmadan iki isteğin **aynı kişi** olduğunu güvenilir şekilde bilemem. Elimdeki tek sinyal isim eşleşmesi olurdu ve bu, aynı isimli iki farklı insanın profilini sessizce birbirine bağlardı — kullanıcının fark bile etmeyeceği, geri alınamaz bir veri sızıntısı. Ara sıra duplicate profil oluşması, yanlış merge'den kat kat ucuz.
-
-Bunun bedeli: bir linki güncellemenin veya geri çekmenin yolu yok. Bilinçli bir takas ve zaten sıradaki iş (bölüm 2).
-
-### Shareable ID'nin şekli
-
-10 karakter, 57 harflik özel bir alfabeden, kriptografik RNG ile:
-
-```
-23456789abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ
-```
-
-- **Tahmin edilemez olmalı.** Link'i bilen herkes profili görebiliyor, yani ID pratikte tek erişim kontrolü. Artan sayı (`/p/1`, `/p/2`) kullansaydım herkes tüm profilleri sırayla gezebilirdi. `Random` yerine `RandomNumberGenerator` kullanmamın sebebi de bu — `Random` tohumdan tahmin edilebilir.
-- **Ne kadar?** 57^10 ≈ 3.6 × 10^17, yaklaşık **58 bit**. Kaba kuvvetle bulunması pratikte imkânsız, ama URL'de hâlâ kısa.
-- **Neden GUID değil?** 36 karakter, paylaşılan bir linkte çirkin, ve versiyonuna göre oluşturma zamanı gibi bilgi sızdırabiliyor. Kazandıracağı ekstra entropiye burada ihtiyacım yok.
-- **Karışan karakterler yok.** `0/O`, `1/l/I` alfabeden çıkarıldı. Bu link telefonda okunacak veya elle yazılacak olursa hata payı düşsün diye.
-
-Açıkça söylemek gerekirse bu bir **capability link** modeli: link'i ele geçiren profili görür. Halka açık paylaşılmak üzere tasarlanmış bir profil için doğru model, ama "gizli" demek değil.
+The shareable profile endpoint is intentionally treated as a **capability link**: anyone who has the link can view the profile. To prevent accidental search-engine indexing, `/p/{id}` returns both `noindex, nofollow` metadata and an `X-Robots-Tag` header.
 
 ## 2. What's next
 
-**Oluşturma anında bir edit/revoke token'ı döndürmek** — yani `POST /profiles` yanıtına, sahibinin profili güncellemesini veya silmesini sağlayan ikinci bir gizli anahtar eklemek.
+If you had one more day on this, what's the first thing you'd do, and why that thing first?
 
-Neden ilk bu: şu anda paylaşılan bir link **kalıcı ve geri alınamaz**. Yanlış yazılmış bir başlık, artık paylaşmak istemediğin bir profil, yanlış kişiye giden bir link — hiçbirinin çözümü yok. Ve asıl mesele şu: bu özellik yarın eklenirse bile, **bugüne kadar oluşturulmuş her profil kalıcı olarak revoke edilemez kalır**, çünkü onların token'ı hiç üretilmedi. Geriye dönük olarak kapatılamayan tek boşluk bu.
+*Your answer:*
 
-Listedeki diğer işler (gerçek veritabanı, arama, sayfalama) sonradan sancısız eklenebiliyor — hiçbiri mevcut veriyi kalıcı olarak sakat bırakmıyor. Bu yüzden sıralamada öne aldım.
+The first thing I would add is an **edit/revoke token** returned when a profile is created.
 
-Hemen ardından gelecek: `POST /profiles` için rate limiting. Alan uzunluklarını sınırladım ama istek **sayısı** hâlâ sınırsız; kimlik doğrulaması olmayan bir yazma endpoint'inde tek bir istemci hâlâ diski doldurabilir. Bunu ikinci sıraya koymamın sebebi, revoke'un aksine geriye dönük olarak eklenebilmesi — bugün eklenmemesi dünkü verinin değerini düşürmüyor.
+Currently, a shareable link is effectively permanent: there is no way for its owner to update or revoke the profile. An edit/revoke token would allow the owner to correct mistakes, update their profile, or invalidate a link that was shared accidentally.
 
-Daha sonrası: profil sayısı büyüdüğünde JSON dosyası (tamamı bellekte + her yazmada tam dosyayı yeniden yazma) sınırına dayanır. `IProfileStore` arkasında SQLite'a geçmek tek sınıflık bir iş — bu yüzden bugün yapmadım.
+I would prioritize this before moving to a database or adding search/pagination because it introduces an ownership and lifecycle mechanism that cannot be cleanly added retroactively to profiles created without such a token.
 
-### Testler
-
-"Full test suite" kapsam dışı, o yüzden kapsam peşinde koşmadım: tek dosyada 11 test var (`tests/ProfileLink.Tests`, `dotnet test src/ProfileLink.sln` ile çalışır). Integration test, mock, CI, coverage eşiği yok — hepsi saf unit test ve toplam 80 ms sürüyor.
-
-Seçim kriterim şuydu: **elle test ederken tetiklenmeyen, ama bozulduğunda sessizce zarar veren** yollar. Her satırı test etmenin buradaki getirisi düşük; asıl risk gözle görülmeyen yerlerde.
-
-- **Eşzamanlılık** — 50 paralel `Create`'te ID çakışmaması ve hiçbirinin kaybolmaması. Swagger'dan tek tek denerken bu hata asla ortaya çıkmaz.
-- **Bozuk dosyadan kurtarma** — geçersiz JSON yedeğe alınıp uygulama açılıyor mu; şekli bozuk (`"skills": null`) kayıtlar atlanıyor mu.
-- **Kalıcılık** — yeni bir instance eski profili okuyabiliyor mu. Tüm "paylaşılabilir link" iddiası buna dayanıyor.
-- **İki gerçek regresyon** — `skills: [""]` kabulü ve `<title>`'ın çift encode edilmesi. İkisi de bir kez gözden kaçtı; test yazmanın en net gerekçesi bu.
-- **XSS encode'u** ve alan uzunluğu sınırları.
-
-Yazmadıklarım da bilinçli: her alan için ayrı sınır-değeri testi, ID alfabesinin doğruluğu (bir sabiti test etmek), endpoint'lerin HTTP seviyesinde testi. Bunlar kapsam sayısını artırırdı ama gerçek bir risk kapatmıyordu.
+After that, I would add rate limiting to `POST /profiles`, followed by moving the file-based store to SQLite as the number of profiles grows.
 
 ## 3. AI tools
 
-Evet — Claude Code kullandım.
+Did you use AI tools while building this (Copilot, ChatGPT, Claude, etc.)? If yes — what did you use them for, and was there anything an AI suggested that you changed or rejected, and why? If no, that's fine — just say so.
 
-**Kendim yaptığım kısım:** veri modeli, store'un tasarımı ve yukarıdaki üç kararın hepsi (dosyaya persist etme, her seferinde yeni ID, ID alfabesi ve uzunluğu). Bunların gerekçelerini kod içine yorum olarak da yazdım.
+*Your answer:*
 
-**AI'a yaptırdığım kısım:** kodun hata taraması, endpoint katmanı, HTML görünüm, testler ve Swagger entegrasyonu. Tarama işe yaradı — projenin o an **derlenmediğini** (eksik `using`), `.sln` dosyasının configuration blokları boş olduğu için `dotnet build`'in hiçbir şey derlemeden "başarılı" dediğini, ve `skills: [""]` validation açığını bu turda yakaladık.
+Yes — I used **Claude Code**.
 
-İkinci bir gözden geçirme turunda ise şunlar çıktı ve düzeltildi: bozuk gövdenin ortama göre üç farklı hata biçimi döndürmesi, alan uzunluğu sınırının hiç olmaması (100.000 karakterlik bir isim 201 alıyordu), elle düzenlenmiş/eski bir `profiles.json` içindeki `"skills": null` gibi bir kaydın okuma anında `NullReferenceException` üretmesi, ve tarihin sunucunun locale'ine göre basılması (aynı link Türkçe sunucuda "Ağu", İngilizce sunucuda "Aug" gösteriyordu).
+I used it mainly for code review, endpoint implementation, HTML rendering, tests, and Swagger integration. I personally made the main data-model and storage decisions, including file persistence, generating a new ID for every profile, and the ID alphabet and length.
 
-**Değiştirdiğim / reddettiğim şeyler:**
+The AI-assisted review helped identify several issues that I then verified and fixed myself, including a missing `using`, an incorrectly configured solution that could report a successful build without actually compiling the projects, missing field-length limits, and a validation gap where `skills: [""]` could result in an empty skill list.
 
-- Üretilen HTML görünümünde profil adı `<title>` içinde **çift encode** ediliyordu (`&amp;lt;script&amp;gt;`), çünkü zaten encode edilmiş metin bir kez daha encode ediliyordu. Manuel testte yakalayıp ham değeri geçirecek şekilde düzelttim.
-- CSS'in süslü parantezleri C# raw string interpolation'ıyla çakışıyordu; `$$"""` + `{{ }}` biçimine geçirdim.
-- Swagger için gelen `Microsoft.AspNetCore.OpenApi` paketi, transitive olarak açığı bilinen bir `Microsoft.OpenApi` 2.0.0 sürümü çekiyordu ([GHSA-v5pm-xwqc-g5wc](https://github.com/advisories/GHSA-v5pm-xwqc-g5wc)). Uyarıyı görmezden gelmek yerine explicit referansla 2.11.0'a sabitledim.
-- Store'a validation guard'ı eklenmesi benim ısrarımdı; "endpoint zaten doğruluyor" gerekçesiyle atlanabilirdi ama o zaman `Name!` ifadelerinin güvenliği çağırana bağlı kalıyordu.
+I also rejected or changed several suggestions/details after testing. For example, I fixed double HTML encoding in the generated `<title>`, added validation inside the store rather than relying only on endpoint validation, and pinned a vulnerable transitive `Microsoft.OpenApi` dependency to a safe version.
 
-Genel yaklaşımım: AI'ın ürettiği her şeyi çalıştırıp test ettim. Yukarıdaki üç hata da ancak gerçekten çalıştırıp çıktıya baktığım için ortaya çıktı, okuyarak fark edilmezlerdi.
+My approach was to treat AI output as a second pair of eyes rather than as authoritative code: I ran and tested the suggested changes and kept only the changes I could verify.
 
-## 4. Optional — 10.000 profil, %100 inceleme kapasitesi
+## 4. Optional — skip freely, no penalty either way
 
-Rastgele %1 seçmezdim. Rastgele örneklem "sistem genel olarak ne durumda" sorusunu cevaplar; benim cevaplamam gereken soru ise "bu geceki 100 incelemeyi nereye harcarsam en çok zarar önlerim".
+If Humanas had to onboard 10,000 new profiles overnight and only had capacity to manually review 1% of them, how would you decide which 1%? There's no single right answer here — we're curious how you think, not what you conclude.
 
-**Önce havuzu daraltırdım.** İnceleme sırası, insan gözü gerektirmeyen şeylere harcanmamalı. Otomatik olarak yakalanabilecekler: birebir kopya metinler, anlamsız/klavye ezmesi içerik, aynı IP veya dakikalar içindeki toplu kayıtlar, injection denemeleri, imkânsız tarihler. Bunlar zaten kural bazlı elenir, insana gitmez.
+*Your answer:*
 
-**Sonra beklenen zarara göre sıralardım.** Öncelik = yanlış olma olasılığı × yanlışsa maliyeti. İkinci çarpan çoğu zaman ihmal ediliyor: hiç kimsenin açmadığı bozuk bir profil neredeyse bedava, ama bir işe başvuruda kullanılan veya çok tıklanan bir profildeki hata gerçek bir karara bulaşır. Yani trafiği ve kullanımı olan profiller listenin üstüne çıkar.
+I would not simply choose a random 1%. I would first use automated rules to remove obvious cases such as duplicate content, injection attempts, malformed data, or suspicious bursts of registrations.
 
-**%100'ün tamamını en şüphelilere vermezdim.** Yaklaşık 15-20'sini rastgele örneklem olarak ayırırdım. Sebebi ölçüm: otomatik filtrelerimin **kaçırdıklarını** öğrenmenin başka yolu yok. Sadece "şüpheli" işaretlenenlere bakarsam, her incelemede filtrelerimin zaten haklı olduğunu doğrularım ve yanlış negatif oranımı hiç bilemem. O rastgele dilim, sistemin körlüğünü ölçen tek şey.
+For the remaining profiles, I would prioritize reviews using:
 
-**Ve sonucu geri beslerdim.** 100 incelemenin her biri etiketli veri; ertesi geceki sıralama bu etiketlerle daha isabetli olur. Tek seferlik bir tarama değil, kalibre olan bir döngü.
+**expected risk = probability of being problematic × impact if problematic**
 
-**Son olarak, en çok önemsediğim nokta:** "olağandışı", "hatalı" demek değil. Ana dili farklı olan, alışılmadık bir kariyer geçmişi olan, kalıba uymayan bir isim taşıyan profiller anomali tespitine kolayca takılır. Böyle bir sıralamayı dikkatsizce kurarsam, sistem tam da platformun önünü açmayı hedeflediği insanları orantısız biçimde incelemeye/reddetmeye başlar — üstelik bunu "tarafsız algoritma" görüntüsü altında yapar. Bu yüzden otomatik sinyalleri **nesnel olarak doğrulanabilir** şeylere dayandırırdım (kopya metin, injection, tutarsız tarih), "tuhaf görünüyor" sezgisine değil. Ayrıca inceleme sonuçlarının demografik dağılımını takip ederdim: bir grup sistematik olarak daha çok işaretleniyorsa, sorun büyük ihtimalle o grupta değil, filtremdedir.
+For example, a profile receiving significant traffic or being used in an important workflow would deserve higher priority than an unused profile with the same probability of containing an issue.
 
----
+I would still reserve part of the 1% for random sampling. This gives us an unbiased estimate of what the automated system is missing rather than only reviewing profiles that our existing rules already consider suspicious.
 
-## Nasıl çalıştırılır
-
-```bash
-cd src
-dotnet run
-```
-
-Tarayıcı http://localhost:5211/swagger adresine açılır. Durdurmak için `Ctrl+C`.
-
-Testler için (repo kökünden):
-
-```bash
-dotnet test src/ProfileLink.sln
-```
-
-| Endpoint | Açıklama |
-|---|---|
-| `POST /profiles` | Profil oluşturur, paylaşılabilir link döner (201) |
-| `GET /p/{id}` | Paylaşılan link — profili HTML olarak gösterir |
-| `GET /profiles/{id}` | Aynı profilin JSON hali |
-
-```bash
-curl -X POST http://localhost:5211/profiles \
-  -H 'Content-Type: application/json' \
-  -d '{"name":"Ada Lovelace","headline":"Mathematician","skills":["Analysis","Algorithms"]}'
-```
-
-Veri `src/profiles.json` dosyasında tutulur; uygulama yeniden başlatıldığında profiller korunur. Olmayan bir ID istenirse `/profiles/{id}` standart `application/problem+json` gövdesiyle 404, `/p/{id}` ise açıklayıcı bir 404 sayfası döner — tarayıcıya JSON göstermenin anlamı yok.
-
-Dosya `.gitignore`'da: çalışma anında oluşan lokal veri, kaynak kod değil. Repo'yu klonlayan biri boş bir dosyayla başlar.
+Finally, I would feed the review results back into the detection system and monitor whether particular groups of users are disproportionately flagged. I would avoid using subjective signals such as whether a name or career history looks "unusual"; review criteria should be based on objectively verifiable signals wherever possible.
